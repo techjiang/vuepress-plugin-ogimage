@@ -95,7 +95,9 @@ function resolveOptions(userOptions = {}) {
     fonts: userOptions.fonts ?? [],
     fontPath: userOptions.fontPath ?? "",
     maxTitleLines: userOptions.maxTitleLines ?? 3,
-    cache: userOptions.cache ?? true
+    cache: userOptions.cache ?? true,
+    manifest: userOptions.manifest ?? false,
+    injectBasicMeta: userOptions.injectBasicMeta ?? false
   };
 }
 async function resolveLogo(logo) {
@@ -563,11 +565,15 @@ function resolvePageTarget(page, app, options) {
     maxTitleLines: overrides.maxTitleLines ?? options.maxTitleLines
   };
 }
+function hasMeta(head, attr, key) {
+  return head.some((tag) => tag[0] === "meta" && tag[1]?.[attr] === key);
+}
 function injectMeta(page, app, options) {
   const target = resolvePageTarget(page, app, options);
   if (target.kind !== "generate" && target.kind !== "userimage") return;
   if (!target.url) return;
   const fm = page.frontmatter;
+  const base = app.siteData.base || "/";
   const managedProps = ["og:image", "og:image:width", "og:image:height", "og:image:alt"];
   const isManaged = (tag) => tag[0] === "meta" && (managedProps.includes(String(tag[1]?.property)) || tag[1]?.name === "twitter:image");
   const head = (fm.head ?? []).filter((tag) => !isManaged(tag));
@@ -583,6 +589,28 @@ function injectMeta(page, app, options) {
   const hasCard = head.some((tag) => tag[0] === "meta" && tag[1]?.name === "twitter:card");
   if (!hasCard) {
     head.push(["meta", { name: "twitter:card", content: "summary_large_image" }]);
+  }
+  if (options.injectBasicMeta && target.title) {
+    const pageUrl = options.hostname ? joinURL(options.hostname, base, page.path) : joinURL(base, page.path);
+    const description = target.description || app.siteData.description || "";
+    if (!hasMeta(head, "property", "og:title")) {
+      head.push(["meta", { property: "og:title", content: target.title }]);
+    }
+    if (!hasMeta(head, "property", "og:type")) {
+      head.push(["meta", { property: "og:type", content: "article" }]);
+    }
+    if (!hasMeta(head, "property", "og:url")) {
+      head.push(["meta", { property: "og:url", content: pageUrl }]);
+    }
+    if (!hasMeta(head, "property", "og:description") && description) {
+      head.push(["meta", { property: "og:description", content: description }]);
+    }
+    if (!hasMeta(head, "name", "twitter:title")) {
+      head.push(["meta", { name: "twitter:title", content: target.title }]);
+    }
+    if (!hasMeta(head, "name", "twitter:description") && description) {
+      head.push(["meta", { name: "twitter:description", content: description }]);
+    }
   }
   fm.head = head;
 }
@@ -647,6 +675,52 @@ function buildContext(target, runtime, options) {
     maxTitleLines: target.maxTitleLines
   };
 }
+function loadManifest(outputAbs) {
+  try {
+    const file = path3.join(outputAbs, "manifest.json");
+    if (fs3.existsSync(file)) {
+      return JSON.parse(fs3.readFileSync(file, "utf-8"));
+    }
+  } catch {
+  }
+  return { generatedAt: "", count: 0, images: [] };
+}
+function toManifestImage(page, target, options) {
+  return {
+    path: page.path,
+    title: target.title,
+    file: target.filename,
+    url: target.url,
+    width: options.width,
+    height: options.height
+  };
+}
+async function saveManifest(outputAbs, images) {
+  const manifest = {
+    generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    count: images.length,
+    images: [...images].sort((a, b) => a.path.localeCompare(b.path))
+  };
+  try {
+    await fs3.promises.writeFile(
+      path3.join(outputAbs, "manifest.json"),
+      JSON.stringify(manifest, null, 2),
+      "utf-8"
+    );
+  } catch (err) {
+    console.warn(`${YELLOW}${LOG} \u26A0\uFE0F manifest.json \u5199\u5165\u5931\u8D25\uFF1A${err.message}${RESET}`);
+  }
+}
+async function upsertManifest(outputAbs, entry) {
+  const images = loadManifest(outputAbs).images.filter((img) => img.path !== entry.path);
+  images.push(entry);
+  await saveManifest(outputAbs, images);
+}
+async function removeFromManifest(outputAbs, pagePath) {
+  const images = loadManifest(outputAbs).images;
+  if (!images.some((img) => img.path === pagePath)) return;
+  await saveManifest(outputAbs, images.filter((img) => img.path !== pagePath));
+}
 async function generateOne(page, target, runtime, options, cache) {
   const key = page.filePathRelative;
   const hash = computeHash(target, runtime.optionsDigest);
@@ -676,6 +750,9 @@ async function regeneratePage(app, options, page, getFonts) {
   const status = await generateOne(page, target, runtime, options, cache);
   if (status === "generated") {
     if (options.cache) saveCache(runtime.cacheFile, cache);
+    if (options.manifest) {
+      await upsertManifest(runtime.outputAbs, toManifestImage(page, target, options));
+    }
     console.log(`${LOG} \u2705 \u5DF2\u66F4\u65B0 OG \u5206\u4EAB\u56FE\uFF1A${target.filename}`);
   }
 }
@@ -690,6 +767,9 @@ async function cleanupPage(app, options, oldPage) {
       await fs3.promises.rm(path3.join(outputAbs, target.filename), { force: true });
     } catch {
     }
+  }
+  if (options.manifest) {
+    await removeFromManifest(outputAbs, oldPage.path);
   }
   if (options.cache) {
     const cache = loadCache(cacheFile);
@@ -733,6 +813,7 @@ async function generateAll(app, options, getFonts) {
   let cachedCount = 0;
   let failed = 0;
   let cursor = 0;
+  const manifestImages = [];
   const concurrency = Math.min(8, Math.max(1, os.availableParallelism?.() ?? 4));
   const worker = async () => {
     while (cursor < targets.length) {
@@ -741,10 +822,14 @@ async function generateAll(app, options, getFonts) {
       if (status === "generated") generated++;
       else if (status === "cached") cachedCount++;
       else failed++;
+      if (options.manifest && status !== "failed") {
+        manifestImages.push(toManifestImage(page, target, options));
+      }
     }
   };
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
   if (options.cache) saveCache(runtime.cacheFile, cache);
+  if (options.manifest) await saveManifest(runtime.outputAbs, manifestImages);
   console.log(
     `${LOG} \u2705 OG \u5206\u4EAB\u56FE\u5904\u7406\u5B8C\u6210\uFF1A\u65B0\u751F\u6210 ${generated} \u5F20\uFF0C\u7F13\u5B58\u590D\u7528 ${cachedCount} \u5F20\uFF0C\u8DF3\u8FC7 ${skippedImage} \u5F20\uFF08frontmatter \u5DF2\u63D0\u4F9B image\uFF09\uFF0C\u7981\u7528 ${disabledCount} \u4E2A\uFF0C\u65E0\u6807\u9898 ${noTitlePages.length} \u4E2A` + (failed > 0 ? `\uFF0C\u5931\u8D25 ${failed} \u5F20` : "")
   );

@@ -1,6 +1,7 @@
 ---
 home: true
 title: 科技酱的博客
+date: 2026-12-05
 heroText: vuepress-plugin-ogimage
 tagline: 构建时自动生成 Open Graph 分享卡片图，分享到社交平台更漂亮
 actions:

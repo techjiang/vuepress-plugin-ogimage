@@ -146,6 +146,8 @@ export function resolveOptions(userOptions: OgimageOptions = {}): ResolvedOption
     fontPath: userOptions.fontPath ?? '',
     maxTitleLines: userOptions.maxTitleLines ?? 3,
     cache: userOptions.cache ?? true,
+    manifest: userOptions.manifest ?? false,
+    injectBasicMeta: userOptions.injectBasicMeta ?? false,
   }
 }
 

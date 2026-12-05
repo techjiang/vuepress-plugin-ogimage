@@ -99,6 +99,16 @@ export default defineUserConfig({
       // 标题最大行数，超出截断加省略号（默认 3）
       maxTitleLines: 3,
 
+      // 生成卡片清单 ogimage/manifest.json（每页的卡片图地址与标题），
+      // 可用于搭建 OG 画廊页 / 分享预览组件
+      manifest: true,
+
+      // 同时注入 og:title / og:type / og:url / og:description 与
+      // twitter:title / twitter:description（仅补缺不覆盖），
+      // 开启后无需额外 SEO 插件即可满足社交平台分享的完整要求；
+      // 若站点已使用专门 SEO 插件请保持关闭以避免重复注入
+      injectBasicMeta: true,
+
       // 增量构建缓存（默认 true）；内容未变化的页面不重复生成
       cache: true,
     }),
@@ -107,6 +117,29 @@ export default defineUserConfig({
   theme: defaultTheme({}),
 })
 ```
+
+### 卡片画廊 / 分享预览（manifest）
+
+开启 `manifest: true` 后，插件会在输出目录生成 `ogimage/manifest.json`：
+
+```json
+{
+  "generatedAt": "2026-12-05T06:19:20.568Z",
+  "count": 6,
+  "images": [
+    {
+      "path": "/posts/hello.html",
+      "title": "用 satori 生成 Open Graph 分享卡片图",
+      "file": "posts-hello-258a63ef.png",
+      "url": "https://www.asoe.cn/ogimage/posts-hello-258a63ef.png",
+      "width": 1200,
+      "height": 630
+    }
+  ]
+}
+```
+
+配合一个客户端组件 `fetch` 该清单，即可搭建「分享卡片画廊」——本仓库 `docs/` 演示站内含完整示例（`docs/.vuepress/components/OgGallery.vue` + `docs/og/README.md`，并用 `.vuepress/client.mjs` 注册组件），效果见演示站 `/og/` 页：以社交平台卡片样式展示每篇文章的分享图，并实时读取当前页 `<head>` 中注入的全部 OG 标签自证生效。
 
 ## frontmatter 行为
 
@@ -172,6 +205,24 @@ ogimagePlugin({
 ```
 
 `ctx`（`TemplateContext`）可用字段：`title` / `description` / `author` / `date` / `siteName` / `logo` / `width` / `height` / `backgroundColor` / `foreground` / `fontFamily` / `fontSize` / `maxTitleLines`。
+
+## 常见问题
+
+**为什么 dev 模式下查看网页源代码看不到 og:image？**
+VuePress dev 是纯客户端渲染（CSR），返回的 HTML 只是挂载壳；meta 标签由客户端运行时写入 `document.head`，且**生产构建（SSG）的 HTML 源码中一定存在**。验证注入请以 `vuepress build` 产物为准，或访问演示站的「OG 卡片」页实时查看当前页注入的标签。
+
+**图片里的中文显示为空白/方框？**
+satori 不读取系统字体，必须提供中文字体文件（`fontPath` / `fonts`），未配置时插件会尝试下载 Noto Sans SC。
+
+**theme-default rc.142 相关**：主题配置键 `navbar` 已更名为 `nav`；`.vuepress/components` 不再自动注册，需在 `.vuepress/client.mjs` 中用 `defineClientConfig` 手动注册；若构建报 `Cannot find package '@internal/routes'`，请在 `viteOptions.ssr.noExternal` 中加入 `/^@vuepress\//`（详见 `docs/.vuepress/config.mjs` 注释）。
+
+## 上线发布检查清单
+
+- [ ] `hostname` 配置为**真实线上域名**（og:image / og:url 必须是绝对 HTTPS 地址，社交平台才能抓取）
+- [ ] 提供中文字体文件并通过 `fontPath` / `fonts` 指定
+- [ ] 执行 `vuepress build`，抽查 `dist/**/*.html` 源码确认 `<meta property="og:image">` 等标签存在且 URL 可访问（生产 HTML 才包含 meta，dev 看不到是正常现象）
+- [ ] 将文章链接粘贴到微信 / X(Twitter) / Telegram 等平台验证卡片展示（各平台有缓存，可先用其官方调试器刷新）
+- [ ] 已有封面图的页面用 frontmatter `image` 直引，不重复生成
 
 ## 运行时行为
 

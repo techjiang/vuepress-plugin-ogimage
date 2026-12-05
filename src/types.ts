@@ -120,6 +120,17 @@ export interface OgimageOptions {
   maxTitleLines?: number
   /** 是否启用增量构建缓存，默认 true */
   cache?: boolean
+  /**
+   * 是否生成卡片清单 manifest.json（输出目录下），
+   * 包含每个页面的卡片图地址与标题，可用于搭建 OG 画廊页 / 分享预览
+   */
+  manifest?: boolean
+  /**
+   * 是否同时注入基础 OG 标签：og:title / og:type / og:url / og:description
+   * 与 twitter:title / twitter:description（仅在不与已有标签冲突时注入）。
+   * 默认 false；若站点已使用专门的 SEO 插件请保持关闭以避免重复注入
+   */
+  injectBasicMeta?: boolean
 }
 
 /** 解析默认值后的完整配置 */
@@ -141,6 +152,10 @@ export interface ResolvedOptions {
   fontPath: string
   maxTitleLines: number
   cache: boolean
+  /** 是否生成卡片清单 manifest.json */
+  manifest: boolean
+  /** 是否注入基础 OG 标签 */
+  injectBasicMeta: boolean
 }
 
 /** 传给 satori 的字体结构 */
@@ -200,4 +215,26 @@ export interface CacheData {
   version: number
   /** key = 页面 filePathRelative */
   entries: Record<string, CacheEntry>
+}
+
+/** manifest.json 中单张卡片图的信息 */
+export interface ManifestImage {
+  /** 页面路由路径，如 /posts/hello.html */
+  path: string
+  /** 页面标题 */
+  title: string
+  /** 输出文件名 */
+  file: string
+  /** 卡片图完整 URL（配置了 hostname 时为绝对 HTTPS 地址） */
+  url: string
+  width: number
+  height: number
+}
+
+/** manifest.json 结构（输出目录下的卡片图清单） */
+export interface OgManifest {
+  /** 生成时间（ISO 字符串） */
+  generatedAt: string
+  count: number
+  images: ManifestImage[]
 }

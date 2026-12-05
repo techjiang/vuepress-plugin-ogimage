@@ -40,8 +40,10 @@ import {
 } from './utils.js'
 import type {
   CacheData,
+  ManifestImage,
   OgimageFrontmatterOverrides,
   OgimageOptions,
+  OgManifest,
   PageTarget,
   ResolvedOptions,
   SatoriFont,
@@ -56,6 +58,8 @@ export type {
   TemplateContext,
   SatoriNode,
   FontItem,
+  ManifestImage,
+  OgManifest,
 } from './types.js'
 export {
   defaultTemplate,
@@ -297,9 +301,18 @@ function resolvePageTarget(page: Page, app: App, options: ResolvedOptions): Page
  * <head> 注入
  * ------------------------------------------------------------------ */
 
+/** 检查 head 中是否已存在指定 property/name 的 meta 标签（用于防重复注入） */
+function hasMeta(head: HeadConfig[], attr: 'property' | 'name', key: string): boolean {
+  return head.some((tag) => tag[0] === 'meta' && tag[1]?.[attr] === key)
+}
+
 /**
  * 向页面注入 og:image 与 twitter:image（以及尺寸 / alt / twitter:card 辅助标签）。
  * 标签写入 page.frontmatter.head；URL 基于站点 base 与 hostname 补全为绝对 HTTPS 路径。
+ *
+ * 开启 injectBasicMeta 时，同时补齐 og:title / og:type / og:url / og:description
+ * 与 twitter:title / twitter:description（仅在站点尚未配置对应标签时注入），
+ * 使页面无需额外 SEO 插件即可满足社交平台分享的完整要求。
  */
 function injectMeta(page: Page, app: App, options: ResolvedOptions): void {
   const target = resolvePageTarget(page, app, options)
@@ -307,6 +320,7 @@ function injectMeta(page: Page, app: App, options: ResolvedOptions): void {
   if (!target.url) return
 
   const fm = page.frontmatter as PageFrontmatter
+  const base = app.siteData.base || '/'
 
   // 幂等：先移除此前注入的同类标签，避免 dev 热更时重复
   const managedProps = ['og:image', 'og:image:width', 'og:image:height', 'og:image:alt']
@@ -329,6 +343,33 @@ function injectMeta(page: Page, app: App, options: ResolvedOptions): void {
   if (!hasCard) {
     head.push(['meta', { name: 'twitter:card', content: 'summary_large_image' }])
   }
+
+  // 基础 OG 标签（injectBasicMeta: true 时），仅补缺不覆盖
+  if (options.injectBasicMeta && target.title) {
+    const pageUrl = options.hostname
+      ? joinURL(options.hostname, base, page.path)
+      : joinURL(base, page.path)
+    const description = target.description || app.siteData.description || ''
+    if (!hasMeta(head, 'property', 'og:title')) {
+      head.push(['meta', { property: 'og:title', content: target.title }])
+    }
+    if (!hasMeta(head, 'property', 'og:type')) {
+      head.push(['meta', { property: 'og:type', content: 'article' }])
+    }
+    if (!hasMeta(head, 'property', 'og:url')) {
+      head.push(['meta', { property: 'og:url', content: pageUrl }])
+    }
+    if (!hasMeta(head, 'property', 'og:description') && description) {
+      head.push(['meta', { property: 'og:description', content: description }])
+    }
+    if (!hasMeta(head, 'name', 'twitter:title')) {
+      head.push(['meta', { name: 'twitter:title', content: target.title }])
+    }
+    if (!hasMeta(head, 'name', 'twitter:description') && description) {
+      head.push(['meta', { name: 'twitter:description', content: description }])
+    }
+  }
+
   fm.head = head
 }
 
@@ -427,6 +468,67 @@ function buildContext(target: PageTarget, runtime: Runtime, options: ResolvedOpt
 }
 
 /* ------------------------------------------------------------------ *
+ * manifest（卡片清单）
+ * ------------------------------------------------------------------ */
+
+/** 读取 manifest.json（缺失或损坏时返回空结构） */
+function loadManifest(outputAbs: string): OgManifest {
+  try {
+    const file = path.join(outputAbs, 'manifest.json')
+    if (fs.existsSync(file)) {
+      return JSON.parse(fs.readFileSync(file, 'utf-8')) as OgManifest
+    }
+  } catch {
+    // 损坏时按空清单处理，随后会被完整重写
+  }
+  return { generatedAt: '', count: 0, images: [] }
+}
+
+/** 由页面与目标构造 manifest 记录 */
+function toManifestImage(page: Page, target: PageTarget, options: ResolvedOptions): ManifestImage {
+  return {
+    path: page.path,
+    title: target.title,
+    file: target.filename,
+    url: target.url,
+    width: options.width,
+    height: options.height,
+  }
+}
+
+/** 写入 manifest.json（按页面路径排序） */
+async function saveManifest(outputAbs: string, images: ManifestImage[]): Promise<void> {
+  const manifest: OgManifest = {
+    generatedAt: new Date().toISOString(),
+    count: images.length,
+    images: [...images].sort((a, b) => a.path.localeCompare(b.path)),
+  }
+  try {
+    await fs.promises.writeFile(
+      path.join(outputAbs, 'manifest.json'),
+      JSON.stringify(manifest, null, 2),
+      'utf-8',
+    )
+  } catch (err) {
+    console.warn(`${YELLOW}${LOG} ⚠️ manifest.json 写入失败：${(err as Error).message}${RESET}`)
+  }
+}
+
+/** dev 单页更新：增/改一条 manifest 记录并落盘 */
+async function upsertManifest(outputAbs: string, entry: ManifestImage): Promise<void> {
+  const images = loadManifest(outputAbs).images.filter((img) => img.path !== entry.path)
+  images.push(entry)
+  await saveManifest(outputAbs, images)
+}
+
+/** dev 页面删除：移除一条 manifest 记录并落盘 */
+async function removeFromManifest(outputAbs: string, pagePath: string): Promise<void> {
+  const images = loadManifest(outputAbs).images
+  if (!images.some((img) => img.path === pagePath)) return
+  await saveManifest(outputAbs, images.filter((img) => img.path !== pagePath))
+}
+
+/* ------------------------------------------------------------------ *
  * 生成 / 清理
  * ------------------------------------------------------------------ */
 
@@ -485,6 +587,9 @@ async function regeneratePage(
   const status = await generateOne(page, target, runtime, options, cache)
   if (status === 'generated') {
     if (options.cache) saveCache(runtime.cacheFile, cache)
+    if (options.manifest) {
+      await upsertManifest(runtime.outputAbs, toManifestImage(page, target, options))
+    }
     console.log(`${LOG} ✅ 已更新 OG 分享图：${target.filename}`)
   }
 }
@@ -511,6 +616,11 @@ async function cleanupPage(
     } catch {
       // 文件本就不存在时忽略
     }
+  }
+
+  // 同步 manifest 清单
+  if (options.manifest) {
+    await removeFromManifest(outputAbs, oldPage.path)
   }
 
   // 移除缓存条目
@@ -577,6 +687,7 @@ async function generateAll(
   let cachedCount = 0
   let failed = 0
   let cursor = 0
+  const manifestImages: ManifestImage[] = []
 
   // 有限并发：satori 渲染为 CPU 密集，并发数取 CPU 核数（上限 8）
   const concurrency = Math.min(8, Math.max(1, os.availableParallelism?.() ?? 4))
@@ -587,12 +698,19 @@ async function generateAll(
       if (status === 'generated') generated++
       else if (status === 'cached') cachedCount++
       else failed++
+      // manifest 记录：成功（含缓存复用）才收录
+      if (options.manifest && status !== 'failed') {
+        manifestImages.push(toManifestImage(page, target, options))
+      }
     }
   }
   await Promise.all(Array.from({ length: concurrency }, () => worker()))
 
   // 写回缓存（本次实际处理过的页面集合）
   if (options.cache) saveCache(runtime.cacheFile, cache)
+
+  // 写出卡片清单（画廊页 / 分享预览可消费）
+  if (options.manifest) await saveManifest(runtime.outputAbs, manifestImages)
 
   console.log(
     `${LOG} ✅ OG 分享图处理完成：新生成 ${generated} 张，缓存复用 ${cachedCount} 张，` +
