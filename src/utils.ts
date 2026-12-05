@@ -148,6 +148,9 @@ export function resolveOptions(userOptions: OgimageOptions = {}): ResolvedOption
     cache: userOptions.cache ?? true,
     manifest: userOptions.manifest ?? false,
     injectBasicMeta: userOptions.injectBasicMeta ?? false,
+    preset: userOptions.preset ?? 'modern',
+    background: userOptions.background ?? '',
+    accent: userOptions.accent ?? '#38bdf8',
   }
 }
 

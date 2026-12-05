@@ -1,6 +1,6 @@
 {
   "name": "vuepress-plugin-ogimage",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "VuePress 2 插件：基于 satori 在构建时自动生成 Open Graph / Twitter 分享卡片图（og:image），纯 Node 实现无需 Puppeteer，支持自定义模板、增量缓存与绝对 HTTPS 链接注入",
   "type": "module",
   "keywords": [

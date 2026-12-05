@@ -49,8 +49,14 @@ export interface TemplateContext {
   height: number
   /** 画布背景色 */
   backgroundColor: string
+  /** 完整 CSS 背景（支持渐变，空串表示纯色） */
+  background: string
   /** 画布前景色（文字颜色） */
   foreground: string
+  /** 强调色（装饰线 / 光斑 / 标签胶囊） */
+  accent: string
+  /** 风格预设 */
+  preset: Preset
   /** 字体族（与 fonts 配置中注册的字体名对应） */
   fontFamily: string[]
   /** 字号 */
@@ -121,6 +127,17 @@ export interface OgimageOptions {
   /** 是否启用增量构建缓存，默认 true */
   cache?: boolean
   /**
+   * 风格预设：'modern'（默认，渐变光斑 + 强调色）或 'minimal'（纯色极简）
+   */
+  preset?: Preset
+  /**
+   * 完整 CSS 背景（支持 linear-gradient / radial-gradient 等渐变写法），
+   * 设置后优先于 backgroundColor
+   */
+  background?: string
+  /** 强调色：装饰线 / 光斑 / 作者标签胶囊，默认 '#38bdf8' */
+  accent?: string
+  /**
    * 是否生成卡片清单 manifest.json（输出目录下），
    * 包含每个页面的卡片图地址与标题，可用于搭建 OG 画廊页 / 分享预览
    */
@@ -156,6 +173,12 @@ export interface ResolvedOptions {
   manifest: boolean
   /** 是否注入基础 OG 标签 */
   injectBasicMeta: boolean
+  /** 风格预设 */
+  preset: Preset
+  /** 完整 CSS 背景（空串表示使用 backgroundColor 纯色） */
+  background: string
+  /** 强调色 */
+  accent: string
 }
 
 /** 传给 satori 的字体结构 */
@@ -166,12 +189,19 @@ export interface SatoriFont {
   style: 'normal' | 'italic'
 }
 
+/** 风格预设：modern=渐变光斑+强调色设计感；minimal=纯色极简 */
+export type Preset = 'modern' | 'minimal'
+
 /** frontmatter ogimage 字段允许的单页覆盖项（ogimage: false 表示禁用该页生成与注入） */
 export interface OgimageFrontmatterOverrides {
-  /** 覆盖背景色 */
+  /** 覆盖背景色（纯色） */
   backgroundColor?: string
+  /** 覆盖完整 CSS 背景，支持渐变（如 linear-gradient(...)），优先于 backgroundColor */
+  background?: string
   /** 覆盖前景色 */
   foreground?: string
+  /** 覆盖强调色（装饰线 / 光斑 / 标签胶囊） */
+  accent?: string
   /** 覆盖标题最大行数 */
   maxTitleLines?: number
 }
@@ -193,10 +223,14 @@ export interface PageTarget {
   description: string
   author: string
   date: string
-  /** 单页覆盖后的最终背景色 */
+  /** 单页覆盖后的最终背景色（纯色） */
   backgroundColor: string
+  /** 单页覆盖后的完整 CSS 背景（空串表示纯色） */
+  background: string
   /** 单页覆盖后的最终前景色 */
   foreground: string
+  /** 单页覆盖后的强调色 */
+  accent: string
   /** 单页覆盖后的标题最大行数 */
   maxTitleLines: number
 }

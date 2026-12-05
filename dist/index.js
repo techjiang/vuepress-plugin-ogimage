@@ -97,7 +97,10 @@ function resolveOptions(userOptions = {}) {
     maxTitleLines: userOptions.maxTitleLines ?? 3,
     cache: userOptions.cache ?? true,
     manifest: userOptions.manifest ?? false,
-    injectBasicMeta: userOptions.injectBasicMeta ?? false
+    injectBasicMeta: userOptions.injectBasicMeta ?? false,
+    preset: userOptions.preset ?? "modern",
+    background: userOptions.background ?? "",
+    accent: userOptions.accent ?? "#38bdf8"
   };
 }
 async function resolveLogo(logo) {
@@ -206,17 +209,96 @@ async function statFingerprint(file) {
 }
 
 // src/render.ts
+function withAlpha(hex, alpha) {
+  return /^#[0-9a-fA-F]{6}$/.test(hex) ? `${hex}${alpha}` : hex;
+}
 var defaultTemplate = (ctx) => {
-  const { width, height, fontSize, foreground } = ctx;
-  const padding = Math.round(Math.min(width, height) * 0.08);
-  const titleLines = wrapText(ctx.title, fontSize.title, width - padding * 2, ctx.maxTitleLines);
+  const { width, height, fontSize, foreground, accent, preset } = ctx;
+  const padding = Math.round(Math.min(width, height) * 0.078);
+  const titleLines = wrapText(ctx.title, fontSize.title, width - padding * 2 - (preset === "modern" ? 20 : 0), ctx.maxTitleLines);
   const descriptionLines = wrapText(ctx.description, fontSize.description, width - padding * 2, 2);
-  const metaLeft = [ctx.author, ctx.date].filter(Boolean).join(" \xB7 ");
+  const metaText = [ctx.author, ctx.date].filter(Boolean).join(" \xB7 ");
+  const rootStyle = {
+    display: "flex",
+    width: "100%",
+    height: "100%",
+    boxSizing: "border-box",
+    flexDirection: "column",
+    justifyContent: "space-between",
+    padding: `${padding}px`,
+    backgroundColor: ctx.backgroundColor,
+    color: foreground,
+    fontFamily: ctx.fontFamily.join(", "),
+    position: "relative",
+    overflow: "hidden"
+  };
+  if (ctx.background) rootStyle.background = ctx.background;
+  const children = [];
+  if (preset === "modern") {
+    children.push(
+      {
+        type: "div",
+        props: {
+          style: {
+            display: "flex",
+            position: "absolute",
+            top: Math.round(height * -0.18),
+            right: Math.round(width * -0.1),
+            width: Math.round(width * 0.42),
+            height: Math.round(width * 0.42),
+            borderRadius: "50%",
+            background: `radial-gradient(circle, ${withAlpha(accent, "55")} 0%, transparent 68%)`
+          },
+          children: ""
+        }
+      },
+      {
+        type: "div",
+        props: {
+          style: {
+            display: "flex",
+            position: "absolute",
+            bottom: Math.round(height * -0.24),
+            left: Math.round(width * -0.08),
+            width: Math.round(width * 0.36),
+            height: Math.round(width * 0.36),
+            borderRadius: "50%",
+            background: `radial-gradient(circle, ${withAlpha(accent, "3a")} 0%, transparent 66%)`
+          },
+          children: ""
+        }
+      }
+    );
+    children.push({
+      type: "div",
+      props: {
+        style: {
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+          width: "100%",
+          height: "100%"
+        },
+        children: buildModernBody(ctx, {
+          titleLines,
+          descriptionLines,
+          metaText,
+          padding
+        })
+      }
+    });
+  } else {
+    children.push(buildMinimalBody(ctx, { titleLines, descriptionLines, metaText, padding, width }));
+  }
+  return { type: "div", props: { style: rootStyle, children } };
+};
+function buildModernBody(ctx, parts) {
+  const { fontSize, accent, foreground } = ctx;
   const headerChildren = [
     {
       type: "div",
       props: {
-        style: { display: "flex", fontSize: fontSize.meta, opacity: 0.92 },
+        style: { display: "flex", fontSize: fontSize.meta, opacity: 0.85 },
         children: ctx.siteName
       }
     }
@@ -231,8 +313,6 @@ var defaultTemplate = (ctx) => {
         style: { objectFit: "contain" }
       }
     });
-  } else {
-    headerChildren.unshift({ type: "div", props: { style: { display: "flex" }, children: "" } });
   }
   const mainChildren = [
     {
@@ -240,30 +320,134 @@ var defaultTemplate = (ctx) => {
       props: {
         style: {
           display: "flex",
-          fontSize: fontSize.title,
-          fontWeight: 700,
-          lineHeight: 1.25,
-          // pre-wrap 让手动折行的 \n 生效；lineClamp 兜底防溢出
-          whiteSpace: "pre-wrap",
-          lineClamp: ctx.maxTitleLines
+          width: Math.max(6, Math.round(fontSize.title * 0.09)),
+          borderRadius: "999px",
+          background: `linear-gradient(180deg, ${accent} 0%, ${withAlpha(accent, "22")} 100%)`
         },
-        children: joinLines(titleLines) || ctx.title
+        children: ""
       }
-    }
-  ];
-  if (descriptionLines.length > 0) {
-    mainChildren.push({
+    },
+    {
       type: "div",
       props: {
         style: {
           display: "flex",
-          fontSize: fontSize.description,
-          opacity: 0.72,
-          lineHeight: 1.5,
-          whiteSpace: "pre-wrap",
-          lineClamp: 2
+          flexDirection: "column",
+          gap: Math.round(fontSize.title * 0.22)
         },
-        children: joinLines(descriptionLines)
+        children: [
+          {
+            type: "div",
+            props: {
+              style: {
+                display: "flex",
+                fontSize: fontSize.title,
+                fontWeight: 700,
+                lineHeight: 1.22,
+                whiteSpace: "pre-wrap",
+                lineClamp: ctx.maxTitleLines
+              },
+              children: joinLines(parts.titleLines) || ctx.title
+            }
+          },
+          ...parts.descriptionLines.length > 0 ? [
+            {
+              type: "div",
+              props: {
+                style: {
+                  display: "flex",
+                  fontSize: fontSize.description,
+                  opacity: 0.72,
+                  lineHeight: 1.5,
+                  whiteSpace: "pre-wrap",
+                  lineClamp: 2
+                },
+                children: joinLines(parts.descriptionLines)
+              }
+            }
+          ] : []
+        ]
+      }
+    }
+  ];
+  const footerChildren = [
+    {
+      type: "div",
+      props: {
+        style: {
+          display: "flex",
+          fontSize: fontSize.meta,
+          color: accent,
+          padding: `${Math.round(fontSize.meta * 0.32)}px ${Math.round(fontSize.meta * 0.85)}px`,
+          border: `1px solid ${withAlpha(accent, "66")}`,
+          borderRadius: "999px",
+          backgroundColor: withAlpha(accent, "14")
+        },
+        children: parts.metaText || ctx.siteName
+      }
+    }
+  ];
+  if (ctx.siteName && parts.metaText) {
+    footerChildren.push({
+      type: "div",
+      props: {
+        style: { display: "flex", fontSize: fontSize.meta, opacity: 0.65 },
+        children: ctx.siteName
+      }
+    });
+  }
+  return [
+    {
+      type: "div",
+      props: {
+        style: { display: "flex", alignItems: "center", gap: Math.round(fontSize.meta * 0.5) },
+        children: headerChildren
+      }
+    },
+    {
+      type: "div",
+      props: {
+        style: {
+          display: "flex",
+          gap: Math.round(fontSize.title * 0.28),
+          width: "100%"
+        },
+        children: mainChildren
+      }
+    },
+    {
+      type: "div",
+      props: {
+        style: {
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: Math.round(fontSize.meta * 0.5)
+        },
+        children: footerChildren
+      }
+    }
+  ];
+}
+function buildMinimalBody(ctx, parts) {
+  const { fontSize, accent } = ctx;
+  const headerChildren = [
+    {
+      type: "div",
+      props: {
+        style: { display: "flex", fontSize: fontSize.meta, opacity: 0.85 },
+        children: ctx.siteName
+      }
+    }
+  ];
+  if (ctx.logo) {
+    headerChildren.unshift({
+      type: "img",
+      props: {
+        src: ctx.logo,
+        width: Math.round(fontSize.meta * 1.5),
+        height: Math.round(fontSize.meta * 1.5),
+        style: { objectFit: "contain" }
       }
     });
   }
@@ -272,63 +456,75 @@ var defaultTemplate = (ctx) => {
     props: {
       style: {
         display: "flex",
-        width: "100%",
-        height: "100%",
-        // 新版 satori 遵循 CSS 初始值（content-box），必须显式声明，
-        // 否则 padding 会把内容撑出画布（右侧站点名被截断、底栏溢出）
-        boxSizing: "border-box",
         flexDirection: "column",
         justifyContent: "space-between",
-        padding: `${padding}px`,
-        backgroundColor: ctx.backgroundColor,
-        color: foreground,
-        fontFamily: ctx.fontFamily.join(", "),
-        position: "relative",
-        overflow: "hidden"
+        width: "100%",
+        height: "100%"
       },
       children: [
-        // 左上角装饰条
         {
           type: "div",
           props: {
-            style: {
-              display: "flex",
-              position: "absolute",
-              top: 0,
-              left: padding,
-              width: `${Math.round(width * 0.06)}px`,
-              height: "6px",
-              backgroundColor: foreground,
-              borderRadius: "0 0 4px 4px"
-            },
-            children: ""
-          }
-        },
-        // 顶栏：Logo + 站点名
-        {
-          type: "div",
-          props: {
-            style: {
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between"
-            },
+            style: { display: "flex", alignItems: "center", gap: Math.round(fontSize.meta * 0.5) },
             children: headerChildren
           }
         },
-        // 中部：标题 + 摘要
         {
           type: "div",
           props: {
             style: {
               display: "flex",
               flexDirection: "column",
-              gap: Math.round(fontSize.title * 0.28)
+              gap: Math.round(fontSize.title * 0.24)
             },
-            children: mainChildren
+            children: [
+              {
+                type: "div",
+                props: {
+                  style: {
+                    display: "flex",
+                    fontSize: fontSize.title,
+                    fontWeight: 700,
+                    lineHeight: 1.24,
+                    whiteSpace: "pre-wrap",
+                    lineClamp: ctx.maxTitleLines
+                  },
+                  children: joinLines(parts.titleLines) || ctx.title
+                }
+              },
+              ...parts.descriptionLines.length > 0 ? [
+                {
+                  type: "div",
+                  props: {
+                    style: {
+                      display: "flex",
+                      fontSize: fontSize.description,
+                      opacity: 0.7,
+                      lineHeight: 1.5,
+                      whiteSpace: "pre-wrap",
+                      lineClamp: 2
+                    },
+                    children: joinLines(parts.descriptionLines)
+                  }
+                }
+              ] : [],
+              {
+                type: "div",
+                props: {
+                  style: {
+                    display: "flex",
+                    width: Math.round(parts.width * 0.12),
+                    height: Math.max(4, Math.round(fontSize.meta * 0.2)),
+                    background: accent,
+                    borderRadius: "999px",
+                    opacity: 0.85
+                  },
+                  children: ""
+                }
+              }
+            ]
           }
         },
-        // 底部：作者 · 日期 / 站点名
         {
           type: "div",
           props: {
@@ -342,10 +538,7 @@ var defaultTemplate = (ctx) => {
             children: [
               {
                 type: "div",
-                props: {
-                  style: { display: "flex" },
-                  children: metaLeft || ctx.siteName
-                }
+                props: { style: { display: "flex" }, children: parts.metaText || ctx.siteName }
               },
               {
                 type: "div",
@@ -357,7 +550,7 @@ var defaultTemplate = (ctx) => {
       ]
     }
   };
-};
+}
 async function renderOGImage(ctx, options, fonts) {
   const template = options.template ?? defaultTemplate;
   const element = await template(ctx);
@@ -476,7 +669,9 @@ function parseOverrides(value) {
       disabled: false,
       overrides: {
         backgroundColor: typeof o.backgroundColor === "string" ? o.backgroundColor : void 0,
+        background: typeof o.background === "string" ? o.background : void 0,
         foreground: typeof o.foreground === "string" ? o.foreground : void 0,
+        accent: typeof o.accent === "string" ? o.accent : void 0,
         maxTitleLines: typeof o.maxTitleLines === "number" && o.maxTitleLines > 0 ? Math.floor(o.maxTitleLines) : void 0
       }
     };
@@ -502,7 +697,9 @@ function resolvePageTarget(page, app, options) {
       author,
       date,
       backgroundColor: options.backgroundColor,
+      background: options.background,
       foreground: options.foreground,
+      accent: options.accent,
       maxTitleLines: options.maxTitleLines
     };
   }
@@ -516,7 +713,9 @@ function resolvePageTarget(page, app, options) {
       author,
       date,
       backgroundColor: options.backgroundColor,
+      background: options.background,
       foreground: options.foreground,
+      accent: options.accent,
       maxTitleLines: options.maxTitleLines
     };
   }
@@ -531,7 +730,9 @@ function resolvePageTarget(page, app, options) {
       author,
       date,
       backgroundColor: options.backgroundColor,
+      background: options.background,
       foreground: options.foreground,
+      accent: options.accent,
       maxTitleLines: options.maxTitleLines
     };
   }
@@ -545,7 +746,9 @@ function resolvePageTarget(page, app, options) {
       author,
       date,
       backgroundColor: options.backgroundColor,
+      background: options.background,
       foreground: options.foreground,
+      accent: options.accent,
       maxTitleLines: options.maxTitleLines
     };
   }
@@ -561,7 +764,9 @@ function resolvePageTarget(page, app, options) {
     author,
     date,
     backgroundColor: overrides.backgroundColor ?? options.backgroundColor,
+    background: overrides.background ?? options.background,
     foreground: overrides.foreground ?? options.foreground,
+    accent: overrides.accent ?? options.accent,
     maxTitleLines: overrides.maxTitleLines ?? options.maxTitleLines
   };
 }
@@ -631,7 +836,10 @@ async function createRuntime(app, options, getFonts) {
       width: options.width,
       height: options.height,
       backgroundColor: options.backgroundColor,
+      background: options.background,
       foreground: options.foreground,
+      accent: options.accent,
+      preset: options.preset,
       fontFamily: options.fontFamily,
       fontSize: options.fontSize,
       format: options.format,
@@ -652,7 +860,9 @@ function computeHash(target, optionsDigest) {
       target.author,
       target.date,
       target.backgroundColor,
+      target.background,
       target.foreground,
+      target.accent,
       target.maxTitleLines,
       optionsDigest
     ])
@@ -669,7 +879,10 @@ function buildContext(target, runtime, options) {
     width: options.width,
     height: options.height,
     backgroundColor: target.backgroundColor,
+    background: target.background,
     foreground: target.foreground,
+    accent: target.accent,
+    preset: options.preset,
     fontFamily: options.fontFamily,
     fontSize: options.fontSize,
     maxTitleLines: target.maxTitleLines

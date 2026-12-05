@@ -99,6 +99,15 @@ export default defineUserConfig({
       // 标题最大行数，超出截断加省略号（默认 3）
       maxTitleLines: 3,
 
+      // 风格预设：'modern'（默认，渐变光斑 + 强调色设计感）或 'minimal'（纯色极简）
+      preset: 'modern',
+
+      // 强调色：渐变竖线 / 光斑 / 作者标签胶囊（默认 '#38bdf8'）
+      accent: '#38bdf8',
+
+      // 完整 CSS 背景，支持任意渐变写法（设置后优先于 backgroundColor）
+      background: 'linear-gradient(135deg, #0f172a 0%, #1e3a5f 55%, #155e75 100%)',
+
       // 生成卡片清单 ogimage/manifest.json（每页的卡片图地址与标题），
       // 可用于搭建 OG 画廊页 / 分享预览组件
       manifest: true,
@@ -151,7 +160,7 @@ export default defineUserConfig({
 | `date` | 底部日期（自动格式化为 `YYYY-MM-DD`） |
 | `image` | **已提供则跳过生成**，直接注入该图片地址（相对路径按站点根解析，自动补全为绝对 HTTPS URL） |
 | `ogimage: false` | 单页禁用：不生成、不注入 |
-| `ogimage: { ... }` | 单页覆盖：`backgroundColor` / `foreground` / `maxTitleLines` |
+| `ogimage: { ... }` | 单页覆盖：`backgroundColor` / `background`（支持渐变） / `foreground` / `accent` / `maxTitleLines` |
 
 ```yaml
 ---

@@ -67,6 +67,11 @@ const ctx = {
   fontFamily: ['Noto Sans SC', 'sans-serif'],
   fontSize: { title: 64, description: 26, meta: 24 },
   maxTitleLines: 3,
+  backgroundColor: '#0f172a',
+  background: '',
+  foreground: '#ffffff',
+  accent: '#38bdf8',
+  preset: 'modern',
 }
 
 const baseOptions = {
@@ -87,6 +92,11 @@ const baseOptions = {
   fontPath: '',
   maxTitleLines: 3,
   cache: true,
+  manifest: false,
+  injectBasicMeta: false,
+  preset: 'modern',
+  background: '',
+  accent: '#38bdf8',
 }
 
 // PNG

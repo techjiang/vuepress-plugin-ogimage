@@ -177,7 +177,9 @@ function parseOverrides(value: unknown): {
       disabled: false,
       overrides: {
         backgroundColor: typeof o.backgroundColor === 'string' ? o.backgroundColor : undefined,
+        background: typeof o.background === 'string' ? o.background : undefined,
         foreground: typeof o.foreground === 'string' ? o.foreground : undefined,
+        accent: typeof o.accent === 'string' ? o.accent : undefined,
         maxTitleLines:
           typeof o.maxTitleLines === 'number' && o.maxTitleLines > 0
             ? Math.floor(o.maxTitleLines)
@@ -218,7 +220,9 @@ function resolvePageTarget(page: Page, app: App, options: ResolvedOptions): Page
       author,
       date,
       backgroundColor: options.backgroundColor,
+      background: options.background,
       foreground: options.foreground,
+      accent: options.accent,
       maxTitleLines: options.maxTitleLines,
     }
   }
@@ -234,7 +238,9 @@ function resolvePageTarget(page: Page, app: App, options: ResolvedOptions): Page
       author,
       date,
       backgroundColor: options.backgroundColor,
+      background: options.background,
       foreground: options.foreground,
+      accent: options.accent,
       maxTitleLines: options.maxTitleLines,
     }
   }
@@ -255,7 +261,9 @@ function resolvePageTarget(page: Page, app: App, options: ResolvedOptions): Page
       author,
       date,
       backgroundColor: options.backgroundColor,
+      background: options.background,
       foreground: options.foreground,
+      accent: options.accent,
       maxTitleLines: options.maxTitleLines,
     }
   }
@@ -271,7 +279,9 @@ function resolvePageTarget(page: Page, app: App, options: ResolvedOptions): Page
       author,
       date,
       backgroundColor: options.backgroundColor,
+      background: options.background,
       foreground: options.foreground,
+      accent: options.accent,
       maxTitleLines: options.maxTitleLines,
     }
   }
@@ -292,7 +302,9 @@ function resolvePageTarget(page: Page, app: App, options: ResolvedOptions): Page
     author,
     date,
     backgroundColor: overrides.backgroundColor ?? options.backgroundColor,
+    background: overrides.background ?? options.background,
     foreground: overrides.foreground ?? options.foreground,
+    accent: overrides.accent ?? options.accent,
     maxTitleLines: overrides.maxTitleLines ?? options.maxTitleLines,
   }
 }
@@ -417,7 +429,10 @@ async function createRuntime(
       width: options.width,
       height: options.height,
       backgroundColor: options.backgroundColor,
+      background: options.background,
       foreground: options.foreground,
+      accent: options.accent,
+      preset: options.preset,
       fontFamily: options.fontFamily,
       fontSize: options.fontSize,
       format: options.format,
@@ -441,7 +456,9 @@ function computeHash(target: PageTarget, optionsDigest: string): string {
       target.author,
       target.date,
       target.backgroundColor,
+      target.background,
       target.foreground,
+      target.accent,
       target.maxTitleLines,
       optionsDigest,
     ]),
@@ -460,7 +477,10 @@ function buildContext(target: PageTarget, runtime: Runtime, options: ResolvedOpt
     width: options.width,
     height: options.height,
     backgroundColor: target.backgroundColor,
+    background: target.background,
     foreground: target.foreground,
+    accent: target.accent,
+    preset: options.preset,
     fontFamily: options.fontFamily,
     fontSize: options.fontSize,
     maxTitleLines: target.maxTitleLines,
