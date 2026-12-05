@@ -1,0 +1,18 @@
+# 依赖
+node_modules/
+
+# VuePress 构建与临时产物
+docs/.vuepress/.cache/
+docs/.vuepress/.temp/
+docs/.vuepress/dist/
+
+# 插件生成的 OG 卡片图（构建时自动生成，不入库）
+docs/.vuepress/public/ogimage/
+
+# 系统与日志
+.DS_Store
+*.log
+
+# 编辑器
+.idea/
+.vscode/

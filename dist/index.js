@@ -1,0 +1,768 @@
+// src/index.ts
+import fs3 from "fs";
+import os from "os";
+import path3 from "path";
+
+// src/render.ts
+import satori from "satori";
+import { Resvg } from "@resvg/resvg-js";
+import pngjs from "pngjs";
+import jpeg from "jpeg-js";
+
+// src/utils.ts
+import fs from "fs";
+import path from "path";
+import crypto from "crypto";
+function joinURL(...parts) {
+  const segments = parts.filter((p) => p !== "");
+  if (segments.length === 0) return "";
+  const first = segments[0].replace(/\/+$/, "");
+  const rest = segments.slice(1).map((p) => p.replace(/^\/+|\/+$/g, "")).filter((p) => p !== "");
+  return [first, ...rest].join("/");
+}
+function normalizeHostname(hostname) {
+  let host = hostname.trim();
+  if (!/^https?:\/\//i.test(host)) host = `https://${host}`;
+  if (host.startsWith("http://")) {
+    console.warn("[plugin-ogimage] \u26A0\uFE0F hostname \u4E3A http \u534F\u8BAE\uFF0C\u5DF2\u81EA\u52A8\u5347\u7EA7\u4E3A https\uFF08og:image \u5FC5\u987B\u662F\u7EDD\u5BF9 HTTPS \u8DEF\u5F84\uFF09");
+    host = host.replace(/^http:\/\//i, "https://");
+  }
+  return host.replace(/\/+$/, "");
+}
+function shortHash(input, length = 8) {
+  return crypto.createHash("sha1").update(input).digest("hex").slice(0, length);
+}
+function sha1(input) {
+  return crypto.createHash("sha1").update(input).digest("hex");
+}
+function isFullWidth(ch) {
+  const code = ch.codePointAt(0) ?? 0;
+  return code >= 11904 && code <= 40959 || // 中日韩部首与统一表意文字
+  code >= 63744 && code <= 64255 || // CJK 兼容表意文字
+  code >= 65280 && code <= 65519 || // 全角标点与全角字符
+  code >= 12288 && code <= 12351;
+}
+function wrapText(text, fontSize, maxWidth, maxLines) {
+  const clean = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  const lines = [];
+  let line = "";
+  let width = 0;
+  const ellipsis = "\u2026";
+  const ellipsisWidth = fontSize * 0.55;
+  for (const ch of clean) {
+    const w = isFullWidth(ch) ? fontSize : fontSize * 0.55;
+    const isLastLine = lines.length === maxLines - 1;
+    const budget = isLastLine ? maxWidth - ellipsisWidth : maxWidth;
+    if (width + w > budget && line !== "") {
+      if (isLastLine) {
+        return [...lines, `${line}${ellipsis}`];
+      }
+      lines.push(line);
+      line = "";
+      width = 0;
+    }
+    line += ch;
+    width += w;
+  }
+  if (line !== "") lines.push(line);
+  return lines.length > maxLines ? [...lines.slice(0, maxLines - 1), ellipsis] : lines;
+}
+function joinLines(lines) {
+  return lines.join("\n");
+}
+var DEFAULT_FONT_SIZE = { title: 64, description: 26, meta: 24 };
+function resolveFontSize(input) {
+  if (typeof input === "number") return { ...DEFAULT_FONT_SIZE, title: input };
+  if (input && typeof input === "object") return { ...DEFAULT_FONT_SIZE, ...input };
+  return { ...DEFAULT_FONT_SIZE };
+}
+function resolveOptions(userOptions = {}) {
+  return {
+    width: userOptions.width ?? 1200,
+    height: userOptions.height ?? 630,
+    template: userOptions.template ?? null,
+    backgroundColor: userOptions.backgroundColor ?? "#0f172a",
+    foreground: userOptions.foreground ?? "#ffffff",
+    fontFamily: userOptions.fontFamily ?? ["Noto Sans SC", "sans-serif"],
+    fontSize: resolveFontSize(userOptions.fontSize),
+    logo: userOptions.logo ?? "",
+    siteName: userOptions.siteName ?? "",
+    outputDir: userOptions.outputDir ?? "ogimage",
+    format: userOptions.format ?? "png",
+    quality: Math.min(100, Math.max(0, userOptions.quality ?? 90)),
+    hostname: userOptions.hostname ? normalizeHostname(userOptions.hostname) : "",
+    fonts: userOptions.fonts ?? [],
+    fontPath: userOptions.fontPath ?? "",
+    maxTitleLines: userOptions.maxTitleLines ?? 3,
+    cache: userOptions.cache ?? true
+  };
+}
+async function resolveLogo(logo) {
+  if (!logo) return "";
+  try {
+    if (logo.startsWith("data:")) return logo;
+    let buf;
+    if (/^https?:\/\//i.test(logo)) {
+      const res = await fetch(logo);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      buf = Buffer.from(await res.arrayBuffer());
+    } else {
+      buf = await fs.promises.readFile(logo);
+    }
+    const ext = path.extname(logo).toLowerCase().replace(".", "");
+    const mime = ext === "svg" ? "image/svg+xml" : `image/${ext || "png"}`;
+    return `data:${mime};base64,${buf.toString("base64")}`;
+  } catch (err) {
+    console.warn(`[plugin-ogimage] \u26A0\uFE0F Logo \u52A0\u8F7D\u5931\u8D25\uFF08\u5DF2\u8DF3\u8FC7 logo \u6E32\u67D3\uFF09\uFF1A${logo} \u2014 ${err.message}`);
+    return "";
+  }
+}
+var DEFAULT_FONT_URLS = [
+  "https://cdn.jsdelivr.net/gh/googlefonts/noto-cjk@main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+  "https://raw.githubusercontent.com/googlefonts/noto-cjk/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf"
+];
+async function loadFonts(options, cacheDir) {
+  const fonts = [];
+  const fallbackName = options.fontFamily[0] || "sans-serif";
+  for (const item of options.fonts) {
+    if (item.data) {
+      fonts.push({
+        name: item.name ?? fallbackName,
+        data: item.data,
+        weight: item.weight ?? 400,
+        style: item.style ?? "normal"
+      });
+    } else if (item.path) {
+      fonts.push({
+        name: item.name ?? fallbackName,
+        data: await fs.promises.readFile(item.path),
+        weight: item.weight ?? 400,
+        style: item.style ?? "normal"
+      });
+    }
+  }
+  if (fonts.length > 0) return fonts;
+  if (options.fontPath) {
+    fonts.push({
+      name: fallbackName,
+      data: await fs.promises.readFile(options.fontPath),
+      weight: 400,
+      style: "normal"
+    });
+    return fonts;
+  }
+  const cacheFile = path.join(cacheDir, "NotoSansCJKsc-Regular.otf");
+  try {
+    if (fs.existsSync(cacheFile)) {
+      fonts.push({ name: fallbackName, data: fs.readFileSync(cacheFile), weight: 400, style: "normal" });
+      return fonts;
+    }
+    let data = null;
+    for (const url of DEFAULT_FONT_URLS) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        data = Buffer.from(await res.arrayBuffer());
+        break;
+      } catch {
+      }
+    }
+    if (!data) throw new Error("\u6240\u6709\u9ED8\u8BA4\u5B57\u4F53\u4E0B\u8F7D\u5730\u5740\u5747\u4E0D\u53EF\u8FBE");
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(cacheFile, data);
+    fonts.push({ name: fallbackName, data, weight: 400, style: "normal" });
+  } catch (err) {
+    console.warn(
+      `[plugin-ogimage] \u26A0\uFE0F \u672A\u80FD\u52A0\u8F7D\u5B57\u4F53\uFF1A${err.message}
+[plugin-ogimage]    satori \u6E32\u67D3\u5FC5\u987B\u663E\u5F0F\u63D0\u4F9B\u5B57\u4F53\u6587\u4EF6\uFF08\u4E0D\u8BFB\u53D6\u7CFB\u7EDF\u5B57\u4F53\uFF09\uFF0C\u8BF7\u5728\u63D2\u4EF6\u9009\u9879\u4E2D\u901A\u8FC7 fonts / fontPath \u6307\u5B9A\u672C\u5730\u5B57\u4F53\u3002`
+    );
+  }
+  return fonts;
+}
+async function computeFontDigest(options) {
+  const parts = [];
+  for (const item of options.fonts) {
+    if (item.data) {
+      const buf = Buffer.isBuffer(item.data) ? item.data : Buffer.from(item.data);
+      parts.push(`data:${sha1(buf.toString("base64"))}`);
+    } else if (item.path) {
+      parts.push(await statFingerprint(item.path));
+    }
+  }
+  if (options.fontPath) parts.push(await statFingerprint(options.fontPath));
+  if (parts.length === 0) parts.push("default-font");
+  return shortHash(parts.join("|"), 16);
+}
+async function statFingerprint(file) {
+  try {
+    const st = await fs.promises.stat(file);
+    return `path:${file}:${st.size}:${st.mtimeMs}`;
+  } catch {
+    return `path:${file}:missing`;
+  }
+}
+
+// src/render.ts
+var defaultTemplate = (ctx) => {
+  const { width, height, fontSize, foreground } = ctx;
+  const padding = Math.round(Math.min(width, height) * 0.08);
+  const titleLines = wrapText(ctx.title, fontSize.title, width - padding * 2, ctx.maxTitleLines);
+  const descriptionLines = wrapText(ctx.description, fontSize.description, width - padding * 2, 2);
+  const metaLeft = [ctx.author, ctx.date].filter(Boolean).join(" \xB7 ");
+  const headerChildren = [
+    {
+      type: "div",
+      props: {
+        style: { display: "flex", fontSize: fontSize.meta, opacity: 0.92 },
+        children: ctx.siteName
+      }
+    }
+  ];
+  if (ctx.logo) {
+    headerChildren.unshift({
+      type: "img",
+      props: {
+        src: ctx.logo,
+        width: Math.round(fontSize.meta * 1.6),
+        height: Math.round(fontSize.meta * 1.6),
+        style: { objectFit: "contain" }
+      }
+    });
+  } else {
+    headerChildren.unshift({ type: "div", props: { style: { display: "flex" }, children: "" } });
+  }
+  const mainChildren = [
+    {
+      type: "div",
+      props: {
+        style: {
+          display: "flex",
+          fontSize: fontSize.title,
+          fontWeight: 700,
+          lineHeight: 1.25,
+          // pre-wrap 让手动折行的 \n 生效；lineClamp 兜底防溢出
+          whiteSpace: "pre-wrap",
+          lineClamp: ctx.maxTitleLines
+        },
+        children: joinLines(titleLines) || ctx.title
+      }
+    }
+  ];
+  if (descriptionLines.length > 0) {
+    mainChildren.push({
+      type: "div",
+      props: {
+        style: {
+          display: "flex",
+          fontSize: fontSize.description,
+          opacity: 0.72,
+          lineHeight: 1.5,
+          whiteSpace: "pre-wrap",
+          lineClamp: 2
+        },
+        children: joinLines(descriptionLines)
+      }
+    });
+  }
+  return {
+    type: "div",
+    props: {
+      style: {
+        display: "flex",
+        width: "100%",
+        height: "100%",
+        // 新版 satori 遵循 CSS 初始值（content-box），必须显式声明，
+        // 否则 padding 会把内容撑出画布（右侧站点名被截断、底栏溢出）
+        boxSizing: "border-box",
+        flexDirection: "column",
+        justifyContent: "space-between",
+        padding: `${padding}px`,
+        backgroundColor: ctx.backgroundColor,
+        color: foreground,
+        fontFamily: ctx.fontFamily.join(", "),
+        position: "relative",
+        overflow: "hidden"
+      },
+      children: [
+        // 左上角装饰条
+        {
+          type: "div",
+          props: {
+            style: {
+              display: "flex",
+              position: "absolute",
+              top: 0,
+              left: padding,
+              width: `${Math.round(width * 0.06)}px`,
+              height: "6px",
+              backgroundColor: foreground,
+              borderRadius: "0 0 4px 4px"
+            },
+            children: ""
+          }
+        },
+        // 顶栏：Logo + 站点名
+        {
+          type: "div",
+          props: {
+            style: {
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between"
+            },
+            children: headerChildren
+          }
+        },
+        // 中部：标题 + 摘要
+        {
+          type: "div",
+          props: {
+            style: {
+              display: "flex",
+              flexDirection: "column",
+              gap: Math.round(fontSize.title * 0.28)
+            },
+            children: mainChildren
+          }
+        },
+        // 底部：作者 · 日期 / 站点名
+        {
+          type: "div",
+          props: {
+            style: {
+              display: "flex",
+              alignItems: "flex-end",
+              justifyContent: "space-between",
+              fontSize: fontSize.meta,
+              opacity: 0.8
+            },
+            children: [
+              {
+                type: "div",
+                props: {
+                  style: { display: "flex" },
+                  children: metaLeft || ctx.siteName
+                }
+              },
+              {
+                type: "div",
+                props: { style: { display: "flex" }, children: ctx.siteName }
+              }
+            ].filter((child) => child.props.children !== "")
+          }
+        }
+      ]
+    }
+  };
+};
+async function renderOGImage(ctx, options, fonts) {
+  const template = options.template ?? defaultTemplate;
+  const element = await template(ctx);
+  const svg = await satori(element, {
+    width: options.width,
+    height: options.height,
+    fonts
+  });
+  return rasterize(svg, options);
+}
+function rasterize(svg, options) {
+  const resvg = new Resvg(svg, {
+    fitTo: { mode: "original" }
+  });
+  const pngBuffer = resvg.render().asPng();
+  if (options.format === "png") {
+    return Buffer.from(pngBuffer);
+  }
+  const png = pngjs.PNG.sync.read(Buffer.from(pngBuffer));
+  const encoded = jpeg.encode(
+    { data: png.data, width: png.width, height: png.height },
+    options.quality
+  );
+  return Buffer.from(encoded.data);
+}
+
+// src/cache.ts
+import fs2 from "fs";
+import path2 from "path";
+var CACHE_VERSION = 1;
+function emptyCache() {
+  return { version: CACHE_VERSION, entries: {} };
+}
+function loadCache(cacheFile) {
+  try {
+    if (!fs2.existsSync(cacheFile)) return emptyCache();
+    const data = JSON.parse(fs2.readFileSync(cacheFile, "utf-8"));
+    if (data?.version !== CACHE_VERSION || typeof data.entries !== "object") {
+      return emptyCache();
+    }
+    return data;
+  } catch {
+    return emptyCache();
+  }
+}
+function saveCache(cacheFile, data) {
+  try {
+    fs2.mkdirSync(path2.dirname(cacheFile), { recursive: true });
+    fs2.writeFileSync(cacheFile, JSON.stringify(data, null, 2), "utf-8");
+  } catch (err) {
+    console.warn(`[plugin-ogimage] \u26A0\uFE0F \u7F13\u5B58\u6587\u4EF6\u5199\u5165\u5931\u8D25\uFF1A${err.message}`);
+  }
+}
+
+// src/index.ts
+var PLUGIN_NAME = "vuepress-plugin-ogimage";
+var LOG = `[${PLUGIN_NAME}]`;
+var YELLOW = "\x1B[33m";
+var RED = "\x1B[31m";
+var RESET = "\x1B[0m";
+var ogimagePlugin = (userOptions = {}) => {
+  const options = resolveOptions(userOptions);
+  let fontsPromise = null;
+  const getFonts = (app) => {
+    const cacheDir = path3.join(app.dir.cache(), "plugin-ogimage");
+    fontsPromise ??= loadFonts(options, cacheDir);
+    return fontsPromise;
+  };
+  return {
+    name: PLUGIN_NAME,
+    extendsPage(page, app) {
+      injectMeta(page, app, options);
+    },
+    /** 首次构建（build / dev 启动）后批量生成图片 */
+    onInitialized(app) {
+      return generateAll(app, options, getFonts);
+    },
+    /**
+     * dev 模式下页面增删改的即时响应（watcher 触发）：
+     * - create / update：仅重新处理该页（缓存指纹未变则直接复用）；
+     * - delete：清理对应的输出文件与缓存条目。
+     */
+    async onPageUpdated(app, type, newPage, oldPage) {
+      if (type === "delete" && oldPage) {
+        await cleanupPage(app, options, oldPage);
+        return;
+      }
+      if ((type === "create" || type === "update") && newPage) {
+        await regeneratePage(app, options, newPage, getFonts);
+      }
+    }
+  };
+};
+var index_default = ogimagePlugin;
+var SLUG_SAFE = /[^a-zA-Z0-9_-]+/g;
+function slugify(filePathRelative) {
+  const base = filePathRelative.replace(/\.[^.]+$/, "");
+  const slug = base.split(/[/\\]/).join("-").replace(SLUG_SAFE, "-").replace(/^-+|-+$/g, "");
+  return slug || "og";
+}
+function formatDate(input) {
+  if (input instanceof Date && !Number.isNaN(input.getTime())) {
+    return input.toISOString().slice(0, 10);
+  }
+  if (typeof input === "string" && input.trim()) {
+    const d = new Date(input);
+    return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+  }
+  return "";
+}
+function parseOverrides(value) {
+  if (value === false) return { disabled: true, overrides: {} };
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const o = value;
+    return {
+      disabled: false,
+      overrides: {
+        backgroundColor: typeof o.backgroundColor === "string" ? o.backgroundColor : void 0,
+        foreground: typeof o.foreground === "string" ? o.foreground : void 0,
+        maxTitleLines: typeof o.maxTitleLines === "number" && o.maxTitleLines > 0 ? Math.floor(o.maxTitleLines) : void 0
+      }
+    };
+  }
+  return { disabled: false, overrides: {} };
+}
+function resolvePageTarget(page, app, options) {
+  const fm = page.frontmatter;
+  const title = String(fm.title ?? page.title ?? "").trim();
+  const description = typeof fm.description === "string" ? fm.description.trim() : "";
+  const author = typeof fm.author === "string" ? fm.author.trim() : "";
+  const date = formatDate(fm.date) || (page.date ? String(page.date) : "");
+  const fmImage = typeof fm.image === "string" ? fm.image.trim() : "";
+  const base = app.siteData.base || "/";
+  const { disabled, overrides } = parseOverrides(fm.ogimage);
+  if (disabled) {
+    return {
+      kind: "disabled",
+      filename: "",
+      url: "",
+      title,
+      description,
+      author,
+      date,
+      backgroundColor: options.backgroundColor,
+      foreground: options.foreground,
+      maxTitleLines: options.maxTitleLines
+    };
+  }
+  if (!page.filePathRelative) {
+    return {
+      kind: "skip",
+      filename: "",
+      url: "",
+      title,
+      description,
+      author,
+      date,
+      backgroundColor: options.backgroundColor,
+      foreground: options.foreground,
+      maxTitleLines: options.maxTitleLines
+    };
+  }
+  if (fmImage) {
+    const url2 = /^https?:\/\//i.test(fmImage) ? fmImage : options.hostname ? joinURL(options.hostname, base, fmImage) : joinURL(base, fmImage);
+    return {
+      kind: "userimage",
+      filename: "",
+      url: url2,
+      title,
+      description,
+      author,
+      date,
+      backgroundColor: options.backgroundColor,
+      foreground: options.foreground,
+      maxTitleLines: options.maxTitleLines
+    };
+  }
+  if (!title) {
+    return {
+      kind: "no-title",
+      filename: "",
+      url: "",
+      title: "",
+      description,
+      author,
+      date,
+      backgroundColor: options.backgroundColor,
+      foreground: options.foreground,
+      maxTitleLines: options.maxTitleLines
+    };
+  }
+  const ext = options.format === "jpeg" ? "jpg" : "png";
+  const filename = `${slugify(page.filePathRelative)}-${shortHash(page.filePathRelative)}.${ext}`;
+  const url = options.hostname ? joinURL(options.hostname, base, options.outputDir, filename) : joinURL(base, options.outputDir, filename);
+  return {
+    kind: "generate",
+    filename,
+    url,
+    title,
+    description,
+    author,
+    date,
+    backgroundColor: overrides.backgroundColor ?? options.backgroundColor,
+    foreground: overrides.foreground ?? options.foreground,
+    maxTitleLines: overrides.maxTitleLines ?? options.maxTitleLines
+  };
+}
+function injectMeta(page, app, options) {
+  const target = resolvePageTarget(page, app, options);
+  if (target.kind !== "generate" && target.kind !== "userimage") return;
+  if (!target.url) return;
+  const fm = page.frontmatter;
+  const managedProps = ["og:image", "og:image:width", "og:image:height", "og:image:alt"];
+  const isManaged = (tag) => tag[0] === "meta" && (managedProps.includes(String(tag[1]?.property)) || tag[1]?.name === "twitter:image");
+  const head = (fm.head ?? []).filter((tag) => !isManaged(tag));
+  head.push(
+    ["meta", { property: "og:image", content: target.url }],
+    ["meta", { name: "twitter:image", content: target.url }],
+    ["meta", { property: "og:image:width", content: String(options.width) }],
+    ["meta", { property: "og:image:height", content: String(options.height) }]
+  );
+  if (target.title) {
+    head.push(["meta", { property: "og:image:alt", content: target.title }]);
+  }
+  const hasCard = head.some((tag) => tag[0] === "meta" && tag[1]?.name === "twitter:card");
+  if (!hasCard) {
+    head.push(["meta", { name: "twitter:card", content: "summary_large_image" }]);
+  }
+  fm.head = head;
+}
+async function createRuntime(app, options, getFonts) {
+  const outputAbs = path3.isAbsolute(options.outputDir) ? options.outputDir : path3.join(app.dir.public(), options.outputDir);
+  const cacheDir = path3.join(app.dir.cache(), "plugin-ogimage");
+  const cacheFile = path3.join(cacheDir, "cache.json");
+  const fonts = await getFonts(app);
+  if (fonts.length === 0) {
+    console.error(`${LOG} \u274C \u65E0\u53EF\u7528\u5B57\u4F53\uFF0C\u672C\u6B21\u8DF3\u8FC7 OG \u56FE\u751F\u6210`);
+    return null;
+  }
+  const logo = await resolveLogo(options.logo);
+  const siteName = options.siteName || app.siteData.title || "";
+  const fontDigestValue = await computeFontDigest(options);
+  const optionsDigest = shortHash(
+    JSON.stringify({
+      width: options.width,
+      height: options.height,
+      backgroundColor: options.backgroundColor,
+      foreground: options.foreground,
+      fontFamily: options.fontFamily,
+      fontSize: options.fontSize,
+      format: options.format,
+      quality: options.quality,
+      siteName,
+      template: options.template ? sha1(String(options.template)) : "default",
+      logo: logo ? sha1(logo) : "",
+      font: fontDigestValue
+    })
+  );
+  return { fonts, logo, siteName, optionsDigest, outputAbs, cacheFile };
+}
+function computeHash(target, optionsDigest) {
+  return sha1(
+    JSON.stringify([
+      target.title,
+      target.description,
+      target.author,
+      target.date,
+      target.backgroundColor,
+      target.foreground,
+      target.maxTitleLines,
+      optionsDigest
+    ])
+  );
+}
+function buildContext(target, runtime, options) {
+  return {
+    title: target.title,
+    description: target.description,
+    author: target.author,
+    date: target.date,
+    siteName: runtime.siteName,
+    logo: runtime.logo,
+    width: options.width,
+    height: options.height,
+    backgroundColor: target.backgroundColor,
+    foreground: target.foreground,
+    fontFamily: options.fontFamily,
+    fontSize: options.fontSize,
+    maxTitleLines: target.maxTitleLines
+  };
+}
+async function generateOne(page, target, runtime, options, cache) {
+  const key = page.filePathRelative;
+  const hash = computeHash(target, runtime.optionsDigest);
+  const outFile = path3.join(runtime.outputAbs, target.filename);
+  const prev = cache.entries[key];
+  if (prev && prev.hash === hash && prev.file === target.filename && fs3.existsSync(outFile)) {
+    return "cached";
+  }
+  try {
+    const buffer = await renderOGImage(buildContext(target, runtime, options), options, runtime.fonts);
+    await fs3.promises.writeFile(outFile, buffer);
+    cache.entries[key] = { hash, file: target.filename };
+    return "generated";
+  } catch (err) {
+    console.error(
+      `${RED}${LOG} \u274C OG \u56FE\u751F\u6210\u5931\u8D25\uFF1A${page.filePathRelative} \u2014 ${err.message}${RESET}`
+    );
+    return "failed";
+  }
+}
+async function regeneratePage(app, options, page, getFonts) {
+  const target = resolvePageTarget(page, app, options);
+  if (target.kind !== "generate") return;
+  const runtime = await createRuntime(app, options, getFonts);
+  if (!runtime) return;
+  const cache = options.cache ? loadCache(runtime.cacheFile) : { version: CACHE_VERSION, entries: {} };
+  const status = await generateOne(page, target, runtime, options, cache);
+  if (status === "generated") {
+    if (options.cache) saveCache(runtime.cacheFile, cache);
+    console.log(`${LOG} \u2705 \u5DF2\u66F4\u65B0 OG \u5206\u4EAB\u56FE\uFF1A${target.filename}`);
+  }
+}
+async function cleanupPage(app, options, oldPage) {
+  if (!oldPage.filePathRelative) return;
+  const target = resolvePageTarget(oldPage, app, options);
+  if (target.kind !== "generate" && target.kind !== "disabled") return;
+  const outputAbs = path3.isAbsolute(options.outputDir) ? options.outputDir : path3.join(app.dir.public(), options.outputDir);
+  const cacheFile = path3.join(app.dir.cache(), "plugin-ogimage", "cache.json");
+  if (target.filename) {
+    try {
+      await fs3.promises.rm(path3.join(outputAbs, target.filename), { force: true });
+    } catch {
+    }
+  }
+  if (options.cache) {
+    const cache = loadCache(cacheFile);
+    const key = oldPage.filePathRelative;
+    if (cache.entries[key]) {
+      delete cache.entries[key];
+      saveCache(cacheFile, cache);
+    }
+  }
+}
+async function generateAll(app, options, getFonts) {
+  const runtime = await createRuntime(app, options, getFonts);
+  if (!runtime) return;
+  const targets = [];
+  const noTitlePages = [];
+  let skippedImage = 0;
+  let disabledCount = 0;
+  for (const page of app.pages) {
+    const target = resolvePageTarget(page, app, options);
+    if (target.kind === "skip") continue;
+    if (target.kind === "userimage") {
+      skippedImage++;
+      continue;
+    }
+    if (target.kind === "disabled") {
+      disabledCount++;
+      continue;
+    }
+    if (target.kind === "no-title") {
+      noTitlePages.push(page.filePathRelative ?? page.path);
+      continue;
+    }
+    targets.push({ page, target });
+  }
+  for (const file of noTitlePages) {
+    console.warn(`${YELLOW}${LOG} \u26A0\uFE0F \u9875\u9762\u7F3A\u5C11 title\uFF0C\u65E0\u6CD5\u751F\u6210 OG \u5206\u4EAB\u56FE\uFF1A${file}${RESET}`);
+  }
+  const cache = options.cache ? loadCache(runtime.cacheFile) : { version: CACHE_VERSION, entries: {} };
+  fs3.mkdirSync(runtime.outputAbs, { recursive: true });
+  let generated = 0;
+  let cachedCount = 0;
+  let failed = 0;
+  let cursor = 0;
+  const concurrency = Math.min(8, Math.max(1, os.availableParallelism?.() ?? 4));
+  const worker = async () => {
+    while (cursor < targets.length) {
+      const { page, target } = targets[cursor++];
+      const status = await generateOne(page, target, runtime, options, cache);
+      if (status === "generated") generated++;
+      else if (status === "cached") cachedCount++;
+      else failed++;
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  if (options.cache) saveCache(runtime.cacheFile, cache);
+  console.log(
+    `${LOG} \u2705 OG \u5206\u4EAB\u56FE\u5904\u7406\u5B8C\u6210\uFF1A\u65B0\u751F\u6210 ${generated} \u5F20\uFF0C\u7F13\u5B58\u590D\u7528 ${cachedCount} \u5F20\uFF0C\u8DF3\u8FC7 ${skippedImage} \u5F20\uFF08frontmatter \u5DF2\u63D0\u4F9B image\uFF09\uFF0C\u7981\u7528 ${disabledCount} \u4E2A\uFF0C\u65E0\u6807\u9898 ${noTitlePages.length} \u4E2A` + (failed > 0 ? `\uFF0C\u5931\u8D25 ${failed} \u5F20` : "")
+  );
+  if (!options.hostname) {
+    console.warn(
+      `${YELLOW}${LOG} \u26A0\uFE0F \u672A\u914D\u7F6E hostname\uFF0Cog:image \u5C06\u662F\u76F8\u5BF9\u8DEF\u5F84\uFF1B\u793E\u4EA4\u5E73\u53F0\u8981\u6C42\u7EDD\u5BF9 HTTPS \u5730\u5740\uFF0C\u5EFA\u8BAE\u5728\u63D2\u4EF6\u9009\u9879\u4E2D\u914D\u7F6E hostname${RESET}`
+    );
+  }
+}
+export {
+  PLUGIN_NAME,
+  index_default as default,
+  defaultTemplate,
+  joinLines,
+  joinURL,
+  normalizeHostname,
+  ogimagePlugin,
+  renderOGImage,
+  wrapText
+};
+//# sourceMappingURL=index.js.map

@@ -1,0 +1,70 @@
+{
+  "name": "vuepress-plugin-ogimage",
+  "version": "1.1.0",
+  "description": "VuePress 2 插件：基于 satori 在构建时自动生成 Open Graph / Twitter 分享卡片图（og:image），纯 Node 实现无需 Puppeteer，支持自定义模板、增量缓存与绝对 HTTPS 链接注入",
+  "type": "module",
+  "keywords": [
+    "vuepress",
+    "vuepress-plugin",
+    "og-image",
+    "open-graph",
+    "twitter-card",
+    "seo",
+    "social-share",
+    "satori",
+    "blog"
+  ],
+  "license": "Apache-2.0",
+  "author": "科技酱 (TechSauce) <official@tech.asoe.cn> (https://github.com/techjiang/)",
+  "homepage": "https://github.com/techjiang/vuepress-plugin-ogimage#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/techjiang/vuepress-plugin-ogimage.git"
+  },
+  "bugs": {
+    "url": "https://github.com/techjiang/vuepress-plugin-ogimage/issues"
+  },
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "dev": "tsup --watch",
+    "build": "tsup",
+    "test": "node tests/smoke.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0",
+    "satori": "^0.63.2"
+  },
+  "peerDependencies": {
+    "vuepress": "^2.0.0-rc.14"
+  },
+  "devDependencies": {
+    "@types/node": "^18.19.0",
+    "@vuepress/bundler-vite": "^2.0.0-rc.33",
+    "@vuepress/core": "^2.0.0-rc.33",
+    "@vuepress/theme-default": "^2.0.0-rc.33",
+    "tsup": "^8.3.0",
+    "typescript": "^5.6.3",
+    "vuepress": "^2.0.0-rc.33"
+  },
+  "allowScripts": {
+    "esbuild@0.27.7": true
+  }
+}
