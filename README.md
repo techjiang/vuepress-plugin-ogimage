@@ -148,7 +148,56 @@ export default defineUserConfig({
 }
 ```
 
-配合一个客户端组件 `fetch` 该清单，即可搭建「分享卡片画廊」——本仓库 `docs/` 演示站内含完整示例（`docs/.vuepress/components/OgGallery.vue` + `docs/og/README.md`，并用 `.vuepress/client.mjs` 注册组件），效果见演示站 `/og/` 页：以社交平台卡片样式展示每篇文章的分享图，并实时读取当前页 `<head>` 中注入的全部 OG 标签自证生效。
+配合一个客户端组件 `fetch` 该清单，即可搭建「分享卡片画廊」：以社交平台卡片样式展示每篇文章的分享图，并可实时读取当前页 `<head>` 中注入的全部 OG 标签自证生效。参考组件实现（`OgGallery.vue`）：
+
+```vue
+<script setup>
+import { onMounted, ref } from 'vue'
+import { useSiteData } from '@vuepress/client'
+
+const siteData = useSiteData()
+const images = ref([])
+const metas = ref([])
+
+onMounted(async () => {
+  const base = siteData.value.base || '/'
+  // 读取插件生成的卡片清单
+  const res = await fetch(`${base}ogimage/manifest.json`)
+  images.value = (await res.json()).images ?? []
+  // 实时读取当前页 <head> 中注入的 OG / Twitter 标签
+  const nodes = document.head.querySelectorAll('meta[property^="og:"], meta[name^="twitter:"]')
+  metas.value = Array.from(nodes).map((node) => ({
+    key: node.getAttribute('property') || node.getAttribute('name'),
+    content: node.getAttribute('content') || '',
+  }))
+})
+</script>
+
+<template>
+  <div>
+    <div v-for="item in images" :key="item.file">
+      <img :src="`${siteData.base}ogimage/${item.file}`" :alt="item.title" />
+      <p>{{ item.title }}</p>
+    </div>
+    <ul>
+      <li v-for="m in metas" :key="m.key">{{ m.key }}: {{ m.content }}</li>
+    </ul>
+  </div>
+</template>
+```
+
+在 `.vuepress/client.mjs` 中注册后即可在任意 Markdown 页面使用：
+
+```ts
+import { defineClientConfig } from 'vuepress/client'
+import OgGallery from './components/OgGallery.vue'
+
+export default defineClientConfig({
+  enhance({ app }) {
+    app.component('OgGallery', OgGallery)
+  },
+})
+```
 
 ## frontmatter 行为
 
